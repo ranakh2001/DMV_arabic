@@ -43,15 +43,18 @@ class ApiConstants {
   // Subscription packages (Bearer token required)
   static const String subscriptionPackages = '/subscription-packages';
 
-  // Subscription checkout / Stripe payment flow (Bearer token required)
-  static const String subscriptionInitiate = '/subscriptions/initiate';
+  // Subscription status / history (Bearer token required)
   static const String subscriptionStatus = '/subscriptions/status';
   static const String subscriptionHistory = '/subscriptions/history';
 
-  // Apple In-App Purchase checkout flow, iOS only (Bearer token required)
+  // Store checkout flow - Apple IAP (iOS) and Google Play Billing (Android).
+  // `verify` is shared and keyed by `platform`; activation is per store.
+  // The account token is reused on Android as `obfuscatedAccountId`.
+  // (Bearer token required)
   static const String subscriptionAppleAccountToken =
       '/subscriptions/apple-account-token';
   static const String subscriptionAppleIap = '/subscriptions/apple-iap';
+  static const String subscriptionGooglePlay = '/subscriptions/google-play';
   static const String subscriptionVerify = '/subscriptions/verify';
 
   // Simulation exams (Bearer token required)

@@ -5,7 +5,8 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/glass.dart';
 
 /// Glass card summarizing the plan and price being purchased, at the top
-/// of the payment screen.
+/// of the checkout screen. The plan label wraps rather than overflowing
+/// on narrow screens.
 class OrderSummaryCard extends StatelessWidget {
   const OrderSummaryCard({
     super.key,
@@ -48,13 +49,17 @@ class OrderSummaryCard extends StatelessWidget {
                   color: context.appPrimary,
                 ),
               ),
-              Text(
-                '$planTitle · $periodSuffix',
-                style: TextStyle(
-                  fontFamily: 'Almarai',
-                  fontSize: context.sp(15),
-                  fontWeight: FontWeight.w700,
-                  color: context.appTextPrimary,
+              SizedBox(width: context.sp(12)),
+              Flexible(
+                child: Text(
+                  '$planTitle · $periodSuffix',
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    fontFamily: 'Almarai',
+                    fontSize: context.sp(15),
+                    fontWeight: FontWeight.w700,
+                    color: context.appTextPrimary,
+                  ),
                 ),
               ),
             ],

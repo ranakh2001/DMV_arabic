@@ -9,15 +9,10 @@ import 'payment_data_providers.dart';
 
 export '../state/payment_state.dart';
 
-/// Drives the subscription checkout against whichever [PaymentService] the
-/// composition root bound for this platform (Stripe on Android, Apple
-/// In-App Purchase on iOS) and then polls `/subscriptions/status` until the
-/// backend confirms activation.
-///
-/// The Stripe-specific work that used to live here (create PaymentIntent,
-/// `Stripe.instance.confirmPayment` / `confirmPlatformPayPaymentIntent`,
-/// `StripeException` mapping) moved verbatim into `StripePaymentService`;
-/// the state transitions observed by `PaymentScreen` are unchanged.
+/// Drives the subscription checkout against the store-backed
+/// [PaymentService] (Apple In-App Purchase on iOS, Google Play Billing on
+/// Android) and then polls `/subscriptions/status` until the backend
+/// confirms activation.
 class PaymentController extends Notifier<PaymentState> {
   static const _pollInterval = Duration(seconds: 1);
   static const _maxPollAttempts = 3;
@@ -25,18 +20,7 @@ class PaymentController extends Notifier<PaymentState> {
   @override
   PaymentState build() => const PaymentState();
 
-  /// Android / Stripe: confirms using whatever card details are currently
-  /// entered in the mounted [CardFormField] — see [CustomCardForm].
-  Future<void> payWithCard({required SubscriptionPlan plan}) =>
-      _purchase(plan: plan, method: PurchaseMethod.card);
-
-  /// Android / Stripe: confirms through the native Google Pay sheet — see
-  /// [PaymentPlatformPayButton].
-  Future<void> payWithPlatformPay({required SubscriptionPlan plan}) =>
-      _purchase(plan: plan, method: PurchaseMethod.platformPay);
-
-  /// iOS / Apple In-App Purchase: buys the App Store product mapped to
-  /// [plan] — see [AppleIapCheckoutScreen].
+  /// Buys the store product mapped to [plan] — see `StoreCheckoutScreen`.
   Future<void> purchaseViaStore({required SubscriptionPlan plan}) async {
     if (ref.read(subscriptionProvider).isSubscribed) {
       state = PaymentState(
@@ -45,11 +29,28 @@ class PaymentController extends Notifier<PaymentState> {
       );
       return;
     }
-    await _purchase(plan: plan, method: PurchaseMethod.appStore);
+    state = const PaymentState(status: PaymentStatus.processing);
+
+    final outcome = await ref
+        .read(paymentServiceProvider)
+        .purchaseSubscription(plan);
+
+    switch (outcome) {
+      case PurchaseCanceled():
+        // User dismissed the store sheet — no charge happened, back to idle.
+        state = const PaymentState();
+      case PurchaseFailed(:final message):
+        state = PaymentState(
+          status: PaymentStatus.failure,
+          errorMessage: message,
+        );
+      case PurchaseSucceeded():
+        await _finishAfterConfirm(plan: plan);
+    }
   }
 
-  /// iOS: App Store "Restore Purchases". Re-hydrates the subscription from
-  /// the backend once the provider reports success.
+  /// "Restore Purchases". Re-hydrates the subscription from the backend once
+  /// the provider reports success.
   Future<void> restorePurchases() async {
     state = const PaymentState(status: PaymentStatus.processing);
 
@@ -72,32 +73,8 @@ class PaymentController extends Notifier<PaymentState> {
     }
   }
 
-  Future<void> _purchase({
-    required SubscriptionPlan plan,
-    required PurchaseMethod method,
-  }) async {
-    state = const PaymentState(status: PaymentStatus.processing);
-
-    final outcome = await ref
-        .read(paymentServiceProvider)
-        .purchaseSubscription(plan, method: method);
-
-    switch (outcome) {
-      case PurchaseCanceled():
-        // User dismissed the checkout sheet — no charge happened, back to idle.
-        state = const PaymentState();
-      case PurchaseFailed(:final message):
-        state = PaymentState(
-          status: PaymentStatus.failure,
-          errorMessage: message,
-        );
-      case PurchaseSucceeded():
-        await _finishAfterConfirm(plan: plan);
-    }
-  }
-
   Future<void> _finishAfterConfirm({required SubscriptionPlan plan}) async {
-    // Provider confirmed the charge — poll the backend for activation.
+    // The store confirmed and the backend recorded it — poll for activation.
     state = const PaymentState(status: PaymentStatus.activating);
     final activated = await _pollUntilActive();
 

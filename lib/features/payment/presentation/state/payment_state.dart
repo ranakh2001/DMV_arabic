@@ -1,6 +1,6 @@
 enum PaymentStatus { idle, processing, activating, success, failure }
 
-/// Ephemeral status of the in-flight Stripe checkout.
+/// Ephemeral status of the in-flight store checkout.
 class PaymentState {
   const PaymentState({
     this.status = PaymentStatus.idle,
@@ -14,7 +14,7 @@ class PaymentState {
   final String? errorMessage;
 
   /// True when the payment succeeded but `/subscriptions/status` hadn't
-  /// flipped to active yet after the polling attempts — the webhook may
+  /// flipped to active yet after the polling attempts — the backend may
   /// still be catching up, this is not an error.
   final bool activationPending;
 

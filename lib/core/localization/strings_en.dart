@@ -188,7 +188,8 @@ const Map<String, String> stringsEn = {
   // --- Forgot verify step
   'auth.forgot_verify.badge': 'Identity Verification',
   'auth.forgot_verify.title': 'Enter Verification Code',
-  'auth.forgot_verify.subtitle': 'The verification code has been sent to your email',
+  'auth.forgot_verify.subtitle':
+      'The verification code has been sent to your email',
   'auth.forgot_verify.no_code': "Didn't receive the code?",
   'auth.forgot_verify.submit': 'Verify Code',
   'auth.forgot_verify.resend': 'Resend Code',
@@ -443,13 +444,7 @@ const Map<String, String> stringsEn = {
       'Your subscription has expired. Please renew it to continue.',
 
   // --- Payment / checkout
-  'payment.title': 'Payment',
   'payment.order_summary': 'Order Summary',
-  'payment.method_title': 'Payment Method',
-  'payment.method.card': 'Credit / Debit Card',
-  'payment.divider_or': 'or',
-  'payment.pay_now': 'Pay {price}',
-  'payment.secure_note': 'Your payment info is encrypted and secure',
   'payment.success.title': 'Subscribed Successfully!',
   'payment.success.subtitle': 'You now have full access to all features',
   'payment.success.start': 'Start Now',
@@ -457,18 +452,25 @@ const Map<String, String> stringsEn = {
   'payment.activation_pending':
       'Payment received — your subscription is being activated and you\'ll be notified shortly',
 
-  // --- Apple In-App Purchase
+  // --- In-App Purchase (App Store / Google Play)
   'iap.title': 'App Store Checkout',
-  'iap.method.apple_iap': 'In-App Purchase (Apple)',
   'iap.buy_button': 'Subscribe via Apple',
   'iap.secure_note': 'Your purchase is handled securely by the App Store',
-  'iap.error.unavailable': 'The App Store is currently unavailable. Please try again later.',
+  'iap.google.title': 'Google Play Checkout',
+  'iap.google.buy_button': 'Subscribe via Google Play',
+  'iap.google.secure_note': 'Your purchase is handled securely by Google Play',
+  'iap.pending':
+      'Your payment is being processed. Your subscription will activate automatically once it completes.',
+  'iap.error.unavailable':
+      'The store is currently unavailable. Please try again later.',
   'iap.error.already_subscribed': 'You already have an active subscription.',
   'iap.error.product_not_found':
-      'Couldn\'t find this package on the App Store. Please try again.',
-  'iap.error.verify_failed': 'Couldn\'t verify your purchase. Please try again.',
+      'Couldn\'t find this package in the store. Please try again.',
+  'iap.error.verify_failed':
+      'Couldn\'t verify your purchase. Please try again.',
   'iap.error.purchase_failed': 'The purchase failed. Please try again.',
-  'iap.error.account_token_failed': 'Couldn\'t start the purchase. Please try again.',
+  'iap.error.account_token_failed':
+      'Couldn\'t start the purchase. Please try again.',
   'iap.error.purchase_in_progress': 'A purchase is already in progress.',
   'iap.restore_button': 'Restore Purchases',
   'payment.restore.none': 'No active subscription was found to restore.',

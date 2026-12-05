@@ -26,6 +26,5 @@ final verifyApplePurchaseUsecaseProvider = Provider(
 );
 
 final submitAppleIapPurchaseUsecaseProvider = Provider(
-  (ref) =>
-      SubmitAppleIapPurchaseUsecase(ref.watch(appleIapRepositoryProvider)),
+  (ref) => SubmitAppleIapPurchaseUsecase(ref.watch(appleIapRepositoryProvider)),
 );

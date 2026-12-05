@@ -2,40 +2,13 @@ import 'package:dio/dio.dart';
 import '../../../../core/constants/api_constants.dart';
 import '../../../../core/errors/exceptions.dart';
 import '../models/subscription_history_entry_model.dart';
-import '../models/subscription_initiate_model.dart';
 import '../models/subscription_status_model.dart';
 
-/// Raw HTTP calls for the Stripe checkout flow.
+/// Raw HTTP calls for subscription status and history.
 class PaymentRemoteDataSource {
   const PaymentRemoteDataSource(this._dio);
 
   final Dio _dio;
-
-  Future<SubscriptionInitiateModel> initiateSubscription({
-    required int packageId,
-    required String platform,
-  }) async {
-    try {
-      final response = await _dio.post<Map<String, dynamic>>(
-        ApiConstants.subscriptionInitiate,
-        data: {'package_id': packageId, 'platform': platform},
-      );
-      final json = response.data ?? {};
-      if (json['success'] != true) {
-        throw ServerException(
-          messageAr: json['message'] as String? ?? 'تعذر بدء عملية الدفع.',
-        );
-      }
-      return SubscriptionInitiateModel.fromJson(
-        json['data'] as Map<String, dynamic>,
-      );
-    } on DioException catch (e) {
-      throw _dioToServer(
-        e,
-        fallback: 'تعذر بدء عملية الدفع. يرجى المحاولة مرة أخرى.',
-      );
-    }
-  }
 
   Future<SubscriptionStatusModel> getSubscriptionStatus() async {
     try {

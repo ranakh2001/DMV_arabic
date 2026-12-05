@@ -3,7 +3,7 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/responsive/responsive_extensions.dart';
 import '../../../../core/theme/app_colors.dart';
 
-/// Confirmation shown right after a successful Stripe payment. "Start Now"
+/// Confirmation shown right after a successful store purchase. "Start Now"
 /// pops back to the app root — by then [subscriptionProvider] already
 /// reports the user as subscribed, so [AuthGate] resolves to the home shell.
 class PaymentSuccessScreen extends StatelessWidget {

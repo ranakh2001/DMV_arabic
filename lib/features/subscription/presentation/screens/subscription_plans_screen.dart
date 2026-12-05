@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../../app/di/payment_checkout_provider.dart';
+import '../../../payment/presentation/screens/store_checkout_screen.dart';
 import '../../../../core/errors/failure.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/responsive/responsive_extensions.dart';
@@ -221,14 +221,12 @@ class _SubscriptionPlansScreenState
         .toList();
   }
 
-  /// The checkout screen is chosen by the composition root (Stripe on
-  /// Android, Apple In-App Purchase on iOS) — this screen never branches on
-  /// platform and never imports the Stripe-backed `PaymentScreen`.
+  /// Checkout always goes through the platform store (App Store / Google
+  /// Play); [StoreCheckoutScreen] adapts its copy to the bound provider.
   void _selectPlan(BuildContext context, WidgetRef ref, SubscriptionPlan plan) {
-    final buildCheckout = ref.read(paymentCheckoutScreenBuilderProvider);
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => buildCheckout(plan)));
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => StoreCheckoutScreen(plan: plan)),
+    );
   }
 
   void _close(BuildContext context, WidgetRef ref) {

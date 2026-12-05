@@ -1,35 +1,50 @@
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:in_app_purchase_android/billing_client_wrappers.dart';
+import 'package:in_app_purchase_android/in_app_purchase_android.dart';
 import '../../core/network/dio_providers.dart';
+import '../../core/payment/store_platform.dart';
 import '../../features/apple_iap/presentation/providers/apple_iap_data_providers.dart';
 import '../../features/payment/data/services/in_app_purchase_payment_service.dart';
-import '../../features/payment/data/services/stripe_payment_service.dart';
+import '../../features/payment/data/services/store_transaction_recorder.dart';
 import '../../features/payment/domain/services/payment_service.dart';
 import '../../features/payment/presentation/providers/payment_data_providers.dart';
 import '../../features/subscription/data/datasources/subscription_remote_data_source.dart';
 import '../../features/subscription/data/repositories/subscription_repository_impl.dart';
 import '../../features/subscription/domain/repositories/subscription_repository.dart';
 
-/// Composition root for the platform-specific payment provider.
+/// Composition root for the payment provider.
 ///
-/// This is the **only** place that decides between Stripe and Apple In-App
-/// Purchase. Presentation code depends on [PaymentService] and never branches
-/// on platform itself (App Store Guideline 3.1.1: on iOS the only purchase
-/// path is Apple IAP, and Stripe must not be reachable at all).
+/// Subscriptions are sold **only** through the platform store: Apple
+/// In-App Purchase on iOS (App Store Guideline 3.1.1) and Google Play
+/// Billing on Android (Google Play Payments policy). There is no card /
+/// wallet / web checkout anywhere in the app.
 
-/// `Platform.isIOS`, exposed as a provider purely so tests can exercise the
-/// iOS branch of [paymentServiceProvider] on a non-iOS host. Not overridden
-/// anywhere in production code.
-final paymentPlatformIsIOSProvider = Provider<bool>((_) => Platform.isIOS);
+/// The store for this device, exposed as a provider purely so tests can
+/// exercise either branch on any host. Not overridden in production code.
+final paymentStorePlatformProvider = Provider<StorePlatform>(
+  (_) => Platform.isIOS ? StorePlatform.appStore : StorePlatform.googlePlay,
+);
 
-/// The StoreKit entry point. Only ever read inside the iOS branch below;
-/// overridable so the iOS branch can be unit-tested with a fake store.
+/// The `in_app_purchase` entry point; overridable with a fake store in tests.
 final inAppPurchaseStoreProvider = Provider<InAppPurchase>(
   (_) => InAppPurchase.instance,
 );
 
-/// A stateless `SubscriptionRepository` for the payment services' catalogue
+/// Google Play consumption of a recorded purchase, so the same one-time
+/// product can be bought again later. Overridable in tests.
+final consumeGooglePlayPurchaseProvider = Provider<ConsumePurchase>((ref) {
+  final store = ref.watch(inAppPurchaseStoreProvider);
+  return (purchase) async {
+    final result = await store
+        .getPlatformAddition<InAppPurchaseAndroidPlatformAddition>()
+        .consumePurchase(purchase);
+    return result.responseCode == BillingResponse.ok;
+  };
+});
+
+/// A stateless `SubscriptionRepository` for the payment service's catalogue
 /// lookup. Built here (rather than watching the one in
 /// `subscription_packages_providers.dart`) to keep the import graph acyclic:
 /// that file depends on [paymentServiceProvider].
@@ -39,24 +54,17 @@ final _paymentCatalogueRepositoryProvider = Provider<SubscriptionRepository>(
   ),
 );
 
-/// iOS → [InAppPurchasePaymentService]. Everything else → the pre-existing
-/// [StripePaymentService]. On iOS the Stripe branch is never evaluated, so
-/// no Stripe class is instantiated and no Stripe SDK call is made.
 final paymentServiceProvider = Provider<PaymentService>((ref) {
-  if (ref.watch(paymentPlatformIsIOSProvider)) {
-    final service = InAppPurchasePaymentService(
-      store: ref.watch(inAppPurchaseStoreProvider),
-      iapRepository: ref.watch(appleIapRepositoryProvider),
-      paymentRepository: ref.watch(paymentRepositoryProvider),
-      subscriptionRepository: ref.watch(_paymentCatalogueRepositoryProvider),
-    );
-    ref.onDispose(service.dispose);
-    return service;
-  }
-
-  final service = StripePaymentService(
+  final platform = ref.watch(paymentStorePlatformProvider);
+  final service = InAppPurchasePaymentService(
+    platform: platform,
+    store: ref.watch(inAppPurchaseStoreProvider),
+    iapRepository: ref.watch(appleIapRepositoryProvider),
     paymentRepository: ref.watch(paymentRepositoryProvider),
     subscriptionRepository: ref.watch(_paymentCatalogueRepositoryProvider),
+    consumePurchase: platform == StorePlatform.googlePlay
+        ? ref.watch(consumeGooglePlayPurchaseProvider)
+        : null,
   );
   ref.onDispose(service.dispose);
   return service;

@@ -5,49 +5,16 @@ import 'package:dmv/features/payment/domain/services/payment_service.dart';
 import 'package:dmv/features/payment/domain/usecases/get_subscription_status_usecase.dart';
 import 'package:dmv/features/payment/presentation/providers/payment_data_providers.dart';
 import 'package:dmv/features/payment/presentation/providers/payment_provider.dart';
-import 'package:dmv/features/subscription/domain/entities/subscription_package.dart';
 import 'package:dmv/features/subscription/domain/entities/subscription_plan.dart';
 import 'package:dmv/features/subscription/presentation/providers/subscription_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
+import '../../../../helpers/fake_payment_service.dart';
+
 class MockGetSubscriptionStatusUsecase extends Mock
     implements GetSubscriptionStatusUsecase {}
-
-/// Scripted [PaymentService]: records what the controller asked for and
-/// answers with a preset outcome.
-class FakePaymentService implements PaymentService {
-  PurchaseOutcome purchaseOutcome = const PurchaseSucceeded();
-  PurchaseOutcome restoreOutcome = const PurchaseSucceeded();
-  final List<(SubscriptionPlan, PurchaseMethod)> purchaseCalls = [];
-  int restoreCalls = 0;
-
-  @override
-  PaymentProviderKind get provider => PaymentProviderKind.stripe;
-
-  @override
-  Future<Result<List<SubscriptionPackage>>> getAvailablePlans() async =>
-      const Result.success([]);
-
-  @override
-  Future<PurchaseOutcome> purchaseSubscription(
-    SubscriptionPlan plan, {
-    required PurchaseMethod method,
-  }) async {
-    purchaseCalls.add((plan, method));
-    return purchaseOutcome;
-  }
-
-  @override
-  Future<PurchaseOutcome> restorePurchases() async {
-    restoreCalls++;
-    return restoreOutcome;
-  }
-
-  @override
-  void dispose() {}
-}
 
 const plan = SubscriptionPlan(
   id: 7,
@@ -90,12 +57,12 @@ void main() {
   PaymentController controller() =>
       container.read(paymentControllerProvider.notifier);
 
-  group('Android / Stripe entry points (unchanged contract)', () {
-    test('payWithCard → processing → activating → success and activates '
+  group('purchaseViaStore', () {
+    test('purchaseViaStore → processing → activating → success and activates '
         'the subscription', () async {
-      await controller().payWithCard(plan: plan);
+      await controller().purchaseViaStore(plan: plan);
 
-      expect(service.purchaseCalls, [(plan, PurchaseMethod.card)]);
+      expect(service.purchaseCalls, [plan]);
       expect(statuses, [
         PaymentStatus.processing,
         PaymentStatus.activating,
@@ -107,15 +74,10 @@ void main() {
       expect(container.read(subscriptionProvider).activePlan, plan);
     });
 
-    test('payWithPlatformPay uses the platform-pay method', () async {
-      await controller().payWithPlatformPay(plan: plan);
-      expect(service.purchaseCalls, [(plan, PurchaseMethod.platformPay)]);
-    });
-
     test('cancel → back to idle, nothing activated', () async {
       service.purchaseOutcome = const PurchaseCanceled();
 
-      await controller().payWithCard(plan: plan);
+      await controller().purchaseViaStore(plan: plan);
 
       expect(statuses, [PaymentStatus.processing, PaymentStatus.idle]);
       expect(container.read(subscriptionProvider).isSubscribed, isFalse);
@@ -125,10 +87,13 @@ void main() {
     test('failure → failure state carrying the provider message', () async {
       service.purchaseOutcome = const PurchaseFailed(message: 'declined');
 
-      await controller().payWithCard(plan: plan);
+      await controller().purchaseViaStore(plan: plan);
 
       expect(statuses, [PaymentStatus.processing, PaymentStatus.failure]);
-      expect(container.read(paymentControllerProvider).errorMessage, 'declined');
+      expect(
+        container.read(paymentControllerProvider).errorMessage,
+        'declined',
+      );
       verifyNever(() => statusUsecase.call());
     });
 
@@ -140,7 +105,7 @@ void main() {
         ),
       );
 
-      await controller().payWithCard(plan: plan);
+      await controller().purchaseViaStore(plan: plan);
 
       verify(() => statusUsecase.call()).called(3);
       final state = container.read(paymentControllerProvider);
@@ -152,27 +117,18 @@ void main() {
 
     test('dismissError returns to idle', () async {
       service.purchaseOutcome = const PurchaseFailed(message: 'x');
-      await controller().payWithCard(plan: plan);
+      await controller().purchaseViaStore(plan: plan);
 
       controller().dismissError();
 
-      expect(container.read(paymentControllerProvider).status, PaymentStatus.idle);
+      expect(
+        container.read(paymentControllerProvider).status,
+        PaymentStatus.idle,
+      );
     });
   });
 
-  group('iOS / App Store entry points', () {
-    test('purchaseViaStore uses the appStore method and follows the same '
-        'activation path', () async {
-      await controller().purchaseViaStore(plan: plan);
-
-      expect(service.purchaseCalls, [(plan, PurchaseMethod.appStore)]);
-      expect(statuses, [
-        PaymentStatus.processing,
-        PaymentStatus.activating,
-        PaymentStatus.success,
-      ]);
-    });
-
+  group('already subscribed / restore', () {
     test('purchaseViaStore refuses when already subscribed, without '
         'calling the store', () async {
       container.read(subscriptionProvider.notifier).activate(plan);
@@ -183,21 +139,24 @@ void main() {
       expect(container.read(paymentControllerProvider).isFailure, isTrue);
     });
 
-    test('restorePurchases success → re-hydrates from backend → success', () async {
-      await controller().restorePurchases();
+    test(
+      'restorePurchases success → re-hydrates from backend → success',
+      () async {
+        await controller().restorePurchases();
 
-      expect(service.restoreCalls, 1);
-      expect(statuses, [
-        PaymentStatus.processing,
-        PaymentStatus.activating,
-        PaymentStatus.success,
-      ]);
-      expect(container.read(subscriptionProvider).isSubscribed, isTrue);
-      expect(
-        container.read(paymentControllerProvider).activationPending,
-        isFalse,
-      );
-    });
+        expect(service.restoreCalls, 1);
+        expect(statuses, [
+          PaymentStatus.processing,
+          PaymentStatus.activating,
+          PaymentStatus.success,
+        ]);
+        expect(container.read(subscriptionProvider).isSubscribed, isTrue);
+        expect(
+          container.read(paymentControllerProvider).activationPending,
+          isFalse,
+        );
+      },
+    );
 
     test('restorePurchases failure → failure state with message', () async {
       service.restoreOutcome = const PurchaseFailed(message: 'nothing');

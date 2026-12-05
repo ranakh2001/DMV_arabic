@@ -1,5 +1,6 @@
 import '../../../../core/errors/exceptions.dart';
 import '../../../../core/errors/failure.dart';
+import '../../../../core/payment/store_platform.dart';
 import '../../../../core/utils/result.dart';
 import '../../domain/repositories/apple_iap_repository.dart';
 import '../datasources/apple_iap_remote_data_source.dart';
@@ -11,62 +12,44 @@ class AppleIapRepositoryImpl implements AppleIapRepository {
   final AppleIapRemoteDataSource _remote;
 
   @override
-  Future<Result<String>> getAccountToken() async {
-    try {
-      final token = await _remote.getAccountToken();
-      return Result.success(token);
-    } on ServerException catch (e) {
-      return Result.failure(
-        ApiFailure(
-          messageAr: e.messageAr,
-          messageEn: e.messageEn,
-          statusCode: e.statusCode,
-          errorCode: e.errorCode,
-        ),
-      );
-    } catch (_) {
-      return Result.failure(const NetworkFailure());
-    }
-  }
+  Future<Result<String>> getAccountToken() => _guard(_remote.getAccountToken);
 
   @override
   Future<Result<void>> verifyPurchase({
+    required StorePlatform platform,
     required String transactionId,
     required String productId,
     required String receiptData,
-  }) async {
-    try {
-      await _remote.verifyPurchase(
-        transactionId: transactionId,
-        productId: productId,
-        receiptData: receiptData,
-      );
-      return const Result.success(null);
-    } on ServerException catch (e) {
-      return Result.failure(
-        ApiFailure(
-          messageAr: e.messageAr,
-          messageEn: e.messageEn,
-          statusCode: e.statusCode,
-          errorCode: e.errorCode,
-        ),
-      );
-    } catch (_) {
-      return Result.failure(const NetworkFailure());
-    }
-  }
+  }) => _guard(
+    () => _remote.verifyPurchase(
+      platform: platform,
+      transactionId: transactionId,
+      productId: productId,
+      receiptData: receiptData,
+    ),
+  );
 
   @override
   Future<Result<void>> submitPurchase({
+    required StorePlatform platform,
     required String transactionId,
     required String productId,
-  }) async {
+    required String receiptData,
+  }) => _guard(
+    () => _remote.submitPurchase(
+      platform: platform,
+      transactionId: transactionId,
+      productId: productId,
+      receiptData: receiptData,
+    ),
+  );
+
+  /// Maps [ServerException] to [ApiFailure] (keeping the status code, which
+  /// the purchase service uses to tell a definitive 4xx rejection from a
+  /// retryable error) and anything else to [NetworkFailure].
+  Future<Result<T>> _guard<T>(Future<T> Function() call) async {
     try {
-      await _remote.submitPurchase(
-        transactionId: transactionId,
-        productId: productId,
-      );
-      return const Result.success(null);
+      return Result.success(await call());
     } on ServerException catch (e) {
       return Result.failure(
         ApiFailure(

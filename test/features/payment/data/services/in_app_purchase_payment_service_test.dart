@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:dmv/core/errors/failure.dart';
+import 'package:dmv/core/payment/store_platform.dart';
 import 'package:dmv/core/utils/result.dart';
 import 'package:dmv/features/apple_iap/domain/repositories/apple_iap_repository.dart';
 import 'package:dmv/features/payment/data/services/in_app_purchase_payment_service.dart';
+import 'package:dmv/features/payment/data/services/store_transaction_recorder.dart';
 import 'package:dmv/features/payment/domain/entities/subscription_status.dart';
 import 'package:dmv/features/payment/domain/repositories/payment_repository.dart';
 import 'package:dmv/features/payment/domain/services/payment_service.dart';
@@ -12,6 +14,8 @@ import 'package:dmv/features/subscription/domain/entities/subscription_plan.dart
 import 'package:dmv/features/subscription/domain/repositories/subscription_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:in_app_purchase_android/billing_client_wrappers.dart';
+import 'package:in_app_purchase_android/in_app_purchase_android.dart';
 import 'package:mocktail/mocktail.dart';
 
 class MockInAppPurchase extends Mock implements InAppPurchase {}
@@ -77,9 +81,23 @@ void main() {
   late StreamController<List<PurchaseDetails>> purchases;
   late InAppPurchasePaymentService service;
 
+  InAppPurchasePaymentService buildService(
+    StorePlatform platform, {
+    ConsumePurchase? consumePurchase,
+  }) => InAppPurchasePaymentService(
+    platform: platform,
+    store: store,
+    iapRepository: iapRepo,
+    paymentRepository: paymentRepo,
+    subscriptionRepository: subscriptionRepo,
+    consumePurchase: consumePurchase,
+    restoreGracePeriod: Duration.zero,
+  );
+
   setUpAll(() {
     registerFallbackValue(_FakePurchaseParam());
     registerFallbackValue(_FakePurchaseDetails());
+    registerFallbackValue(StorePlatform.appStore);
   });
 
   setUp(() {
@@ -91,15 +109,13 @@ void main() {
 
     when(() => store.purchaseStream).thenAnswer((_) => purchases.stream);
     when(() => store.isAvailable()).thenAnswer((_) async => true);
-    when(() => store.queryProductDetails(any())).thenAnswer(
-      (invocation) async {
-        final ids = invocation.positionalArguments.first as Set<String>;
-        return ProductDetailsResponse(
-          productDetails: ids.map(product).toList(),
-          notFoundIDs: const [],
-        );
-      },
-    );
+    when(() => store.queryProductDetails(any())).thenAnswer((invocation) async {
+      final ids = invocation.positionalArguments.first as Set<String>;
+      return ProductDetailsResponse(
+        productDetails: ids.map(product).toList(),
+        notFoundIDs: const [],
+      );
+    });
     when(
       () => store.buyNonConsumable(purchaseParam: any(named: 'purchaseParam')),
     ).thenAnswer((_) async => true);
@@ -107,11 +123,11 @@ void main() {
     when(() => store.restorePurchases()).thenAnswer((_) async {});
 
     when(() => iapRepo.getAccountToken()).thenAnswer(
-      (_) async =>
-          const Result.success('550e8400-e29b-41d4-a716-446655440000'),
+      (_) async => const Result.success('550e8400-e29b-41d4-a716-446655440000'),
     );
     when(
       () => iapRepo.verifyPurchase(
+        platform: any(named: 'platform'),
         transactionId: any(named: 'transactionId'),
         productId: any(named: 'productId'),
         receiptData: any(named: 'receiptData'),
@@ -119,18 +135,14 @@ void main() {
     ).thenAnswer((_) async => const Result.success(null));
     when(
       () => iapRepo.submitPurchase(
+        platform: any(named: 'platform'),
         transactionId: any(named: 'transactionId'),
         productId: any(named: 'productId'),
+        receiptData: any(named: 'receiptData'),
       ),
     ).thenAnswer((_) async => const Result.success(null));
 
-    service = InAppPurchasePaymentService(
-      store: store,
-      iapRepository: iapRepo,
-      paymentRepository: paymentRepo,
-      subscriptionRepository: subscriptionRepo,
-      restoreGracePeriod: Duration.zero,
-    );
+    service = buildService(StorePlatform.appStore);
   });
 
   tearDown(() async {
@@ -141,10 +153,7 @@ void main() {
   /// Starts a purchase and waits until the StoreKit buy call has been made,
   /// i.e. the service is now waiting on the purchase stream.
   Future<Future<PurchaseOutcome>> startPurchase() async {
-    final future = service.purchaseSubscription(
-      monthlyPlan,
-      method: PurchaseMethod.appStore,
-    );
+    final future = service.purchaseSubscription(monthlyPlan);
     await untilCalled(
       () => store.buyNonConsumable(purchaseParam: any(named: 'purchaseParam')),
     );
@@ -164,10 +173,7 @@ void main() {
               ).captured.single
               as PurchaseParam;
       expect(param.productDetails.id, monthlyId);
-      expect(
-        param.applicationUserName,
-        '550e8400-e29b-41d4-a716-446655440000',
-      );
+      expect(param.applicationUserName, '550e8400-e29b-41d4-a716-446655440000');
       verify(() => store.queryProductDetails({monthlyId})).called(1);
 
       purchases.add([purchase(PurchaseStatus.purchased)]);
@@ -185,7 +191,6 @@ void main() {
           featureLabels: [],
           durationDays: 90,
         ),
-        method: PurchaseMethod.appStore,
       );
       expect(refused, isA<PurchaseFailed>());
       verifyNever(() => store.queryProductDetails(any()));
@@ -200,34 +205,40 @@ void main() {
             featureLabels: [],
             durationDays: 180,
           ),
-          method: PurchaseMethod.appStore,
         ),
       );
       await untilCalled(
-        () => store.buyNonConsumable(purchaseParam: any(named: 'purchaseParam')),
+        () =>
+            store.buyNonConsumable(purchaseParam: any(named: 'purchaseParam')),
       );
       verify(() => store.queryProductDetails({sixMonthsId})).called(1);
     });
 
-    test('purchased → verifies, records, completes, PurchaseSucceeded', () async {
-      final future = await startPurchase();
-      final details = purchase(PurchaseStatus.purchased);
-      purchases.add([details]);
+    test(
+      'purchased → verifies, records, completes, PurchaseSucceeded',
+      () async {
+        final future = await startPurchase();
+        final details = purchase(PurchaseStatus.purchased);
+        purchases.add([details]);
 
-      expect(await future, isA<PurchaseSucceeded>());
-      verifyInOrder([
-        () => iapRepo.verifyPurchase(
-          transactionId: 'txn-1',
-          productId: monthlyId,
-          receiptData: 'receipt-data',
-        ),
-        () => iapRepo.submitPurchase(
-          transactionId: 'txn-1',
-          productId: monthlyId,
-        ),
-        () => store.completePurchase(details),
-      ]);
-    });
+        expect(await future, isA<PurchaseSucceeded>());
+        verifyInOrder([
+          () => iapRepo.verifyPurchase(
+            platform: StorePlatform.appStore,
+            transactionId: 'txn-1',
+            productId: monthlyId,
+            receiptData: 'receipt-data',
+          ),
+          () => iapRepo.submitPurchase(
+            platform: StorePlatform.appStore,
+            transactionId: 'txn-1',
+            productId: monthlyId,
+            receiptData: 'receipt-data',
+          ),
+          () => store.completePurchase(details),
+        ]);
+      },
+    );
 
     test('canceled → PurchaseCanceled, transaction completed, no backend '
         'calls', () async {
@@ -239,6 +250,7 @@ void main() {
       verify(() => store.completePurchase(details)).called(1);
       verifyNever(
         () => iapRepo.verifyPurchase(
+          platform: any(named: 'platform'),
           transactionId: any(named: 'transactionId'),
           productId: any(named: 'productId'),
           receiptData: any(named: 'receiptData'),
@@ -264,24 +276,33 @@ void main() {
       expect((outcome as PurchaseFailed).message, 'Payment invalid');
     });
 
-    test('pending keeps the caller waiting until a terminal status', () async {
+    test('pending releases the caller with an explanation; the later '
+        'purchased update is still recorded', () async {
       final future = await startPurchase();
       purchases.add([purchase(PurchaseStatus.pending, pendingComplete: false)]);
-      await Future<void>.delayed(Duration.zero);
 
-      var resolved = false;
-      unawaited(future.then((_) => resolved = true));
-      await Future<void>.delayed(Duration.zero);
-      expect(resolved, isFalse);
+      final outcome = await future;
+      expect(outcome, isA<PurchaseFailed>());
+      expect((outcome as PurchaseFailed).message, isNotEmpty);
 
-      purchases.add([purchase(PurchaseStatus.purchased)]);
-      expect(await future, isA<PurchaseSucceeded>());
+      final details = purchase(PurchaseStatus.purchased);
+      purchases.add([details]);
+      await untilCalled(() => store.completePurchase(details));
+      verify(
+        () => iapRepo.submitPurchase(
+          platform: StorePlatform.appStore,
+          transactionId: 'txn-1',
+          productId: monthlyId,
+          receiptData: 'receipt-data',
+        ),
+      ).called(1);
     });
 
     test('verify network failure → PurchaseFailed and the transaction is '
         'left unfinished for retry on next launch', () async {
       when(
         () => iapRepo.verifyPurchase(
+          platform: any(named: 'platform'),
           transactionId: any(named: 'transactionId'),
           productId: any(named: 'productId'),
           receiptData: any(named: 'receiptData'),
@@ -296,8 +317,10 @@ void main() {
       verifyNever(() => store.completePurchase(details));
       verifyNever(
         () => iapRepo.submitPurchase(
+          platform: any(named: 'platform'),
           transactionId: any(named: 'transactionId'),
           productId: any(named: 'productId'),
+          receiptData: any(named: 'receiptData'),
         ),
       );
     });
@@ -306,8 +329,10 @@ void main() {
         'the transaction IS completed (no endless redelivery)', () async {
       when(
         () => iapRepo.submitPurchase(
+          platform: any(named: 'platform'),
           transactionId: any(named: 'transactionId'),
           productId: any(named: 'productId'),
+          receiptData: any(named: 'receiptData'),
         ),
       ).thenAnswer(
         (_) async => const Result.failure(
@@ -324,38 +349,38 @@ void main() {
       verify(() => store.completePurchase(details)).called(1);
     });
 
-    test('store unavailable → PurchaseFailed before any StoreKit call', () async {
-      when(() => store.isAvailable()).thenAnswer((_) async => false);
+    test(
+      'store unavailable → PurchaseFailed before any StoreKit call',
+      () async {
+        when(() => store.isAvailable()).thenAnswer((_) async => false);
 
-      final outcome = await service.purchaseSubscription(
-        monthlyPlan,
-        method: PurchaseMethod.appStore,
-      );
+        final outcome = await service.purchaseSubscription(monthlyPlan);
 
-      expect(outcome, isA<PurchaseFailed>());
-      verifyNever(() => store.queryProductDetails(any()));
-    });
+        expect(outcome, isA<PurchaseFailed>());
+        verifyNever(() => store.queryProductDetails(any()));
+      },
+    );
 
-    test('product not on the App Store → PurchaseFailed, nothing bought', () async {
-      when(() => store.queryProductDetails(any())).thenAnswer(
-        (_) async => ProductDetailsResponse(
-          productDetails: const [],
-          notFoundIDs: const [monthlyId],
-        ),
-      );
+    test(
+      'product not on the App Store → PurchaseFailed, nothing bought',
+      () async {
+        when(() => store.queryProductDetails(any())).thenAnswer(
+          (_) async => ProductDetailsResponse(
+            productDetails: const [],
+            notFoundIDs: const [monthlyId],
+          ),
+        );
 
-      final outcome = await service.purchaseSubscription(
-        monthlyPlan,
-        method: PurchaseMethod.appStore,
-      );
+        final outcome = await service.purchaseSubscription(monthlyPlan);
 
-      expect(outcome, isA<PurchaseFailed>());
-      verifyNever(
-        () => store.buyNonConsumable(
-          purchaseParam: any(named: 'purchaseParam'),
-        ),
-      );
-    });
+        expect(outcome, isA<PurchaseFailed>());
+        verifyNever(
+          () => store.buyNonConsumable(
+            purchaseParam: any(named: 'purchaseParam'),
+          ),
+        );
+      },
+    );
 
     test('account-token failure does not block the purchase — StoreKit is '
         'still asked to buy, without an applicationUserName', () async {
@@ -400,24 +425,19 @@ void main() {
     test('buy call refused by StoreKit → PurchaseFailed and no pending '
         'purchase left behind', () async {
       when(
-        () => store.buyNonConsumable(
-          purchaseParam: any(named: 'purchaseParam'),
-        ),
+        () =>
+            store.buyNonConsumable(purchaseParam: any(named: 'purchaseParam')),
       ).thenAnswer((_) async => false);
 
       expect(
-        await service.purchaseSubscription(
-          monthlyPlan,
-          method: PurchaseMethod.appStore,
-        ),
+        await service.purchaseSubscription(monthlyPlan),
         isA<PurchaseFailed>(),
       );
 
       // A second attempt must not be blocked by a stale pending purchase.
       when(
-        () => store.buyNonConsumable(
-          purchaseParam: any(named: 'purchaseParam'),
-        ),
+        () =>
+            store.buyNonConsumable(purchaseParam: any(named: 'purchaseParam')),
       ).thenAnswer((_) async => true);
       final future = await startPurchase();
       purchases.add([purchase(PurchaseStatus.canceled)]);
@@ -427,24 +447,11 @@ void main() {
     test('a second purchase while one is in flight is refused', () async {
       final first = await startPurchase();
 
-      final second = await service.purchaseSubscription(
-        monthlyPlan,
-        method: PurchaseMethod.appStore,
-      );
+      final second = await service.purchaseSubscription(monthlyPlan);
       expect(second, isA<PurchaseFailed>());
 
       purchases.add([purchase(PurchaseStatus.canceled)]);
       await first;
-    });
-
-    test('Stripe-only methods are refused without touching StoreKit', () async {
-      final outcome = await service.purchaseSubscription(
-        monthlyPlan,
-        method: PurchaseMethod.card,
-      );
-
-      expect(outcome, isA<PurchaseFailed>());
-      verifyNever(() => store.isAvailable());
     });
 
     test('an update for a different product does not settle the pending '
@@ -477,6 +484,7 @@ void main() {
 
       verify(
         () => iapRepo.verifyPurchase(
+          platform: StorePlatform.appStore,
           transactionId: 'txn-old',
           productId: monthlyId,
           receiptData: 'receipt-data',
@@ -484,8 +492,10 @@ void main() {
       ).called(1);
       verify(
         () => iapRepo.submitPurchase(
+          platform: StorePlatform.appStore,
           transactionId: 'txn-old',
           productId: monthlyId,
+          receiptData: 'receipt-data',
         ),
       ).called(1);
     });
@@ -497,6 +507,7 @@ void main() {
 
       verifyNever(
         () => iapRepo.verifyPurchase(
+          platform: any(named: 'platform'),
           transactionId: any(named: 'transactionId'),
           productId: any(named: 'productId'),
           receiptData: any(named: 'receiptData'),
@@ -539,6 +550,169 @@ void main() {
 
       expect(await service.restorePurchases(), isA<PurchaseSucceeded>());
     });
+  });
+
+  group('Google Play Billing (Android)', () {
+    late List<PurchaseDetails> consumed;
+    late bool consumeOk;
+
+    setUp(() {
+      service.dispose();
+      consumed = [];
+      consumeOk = true;
+      service = buildService(
+        StorePlatform.googlePlay,
+        consumePurchase: (p) async {
+          consumed.add(p);
+          return consumeOk;
+        },
+      );
+    });
+
+    PurchaseDetails playPurchase({String? orderId = 'GPA.1234'}) =>
+        purchase(PurchaseStatus.purchased, transactionId: orderId);
+
+    test('reports the Google Play provider', () {
+      expect(service.provider, PaymentProviderKind.googlePlayBilling);
+      final appStore = buildService(StorePlatform.appStore);
+      addTearDown(appStore.dispose);
+      expect(appStore.provider, PaymentProviderKind.appleInAppPurchase);
+    });
+
+    test('purchased → verify + record with the Play purchase token, then '
+        'consumed (not just acknowledged)', () async {
+      final future = await startPurchase();
+      final details = playPurchase();
+      purchases.add([details]);
+
+      expect(await future, isA<PurchaseSucceeded>());
+      verifyInOrder([
+        () => iapRepo.verifyPurchase(
+          platform: StorePlatform.googlePlay,
+          transactionId: 'GPA.1234',
+          productId: monthlyId,
+          receiptData: 'receipt-data',
+        ),
+        () => iapRepo.submitPurchase(
+          platform: StorePlatform.googlePlay,
+          transactionId: 'GPA.1234',
+          productId: monthlyId,
+          receiptData: 'receipt-data',
+        ),
+      ]);
+      expect(consumed, [details]);
+      verifyNever(() => store.completePurchase(details));
+    });
+
+    test('a failed consume still acknowledges the purchase so Play does not '
+        'auto-refund it', () async {
+      consumeOk = false;
+      final future = await startPurchase();
+      final details = playPurchase();
+      purchases.add([details]);
+
+      expect(await future, isA<PurchaseSucceeded>());
+      verify(() => store.completePurchase(details)).called(1);
+    });
+
+    test('backend 4xx rejection → neither consumed nor acknowledged, so Play '
+        'refunds it automatically', () async {
+      when(
+        () => iapRepo.verifyPurchase(
+          platform: any(named: 'platform'),
+          transactionId: any(named: 'transactionId'),
+          productId: any(named: 'productId'),
+          receiptData: any(named: 'receiptData'),
+        ),
+      ).thenAnswer(
+        (_) async => const Result.failure(
+          ApiFailure(messageAr: 'مرفوض', statusCode: 422),
+        ),
+      );
+      final future = await startPurchase();
+      final details = playPurchase();
+      purchases.add([details]);
+
+      expect(((await future) as PurchaseFailed).message, 'مرفوض');
+      expect(consumed, isEmpty);
+      verifyNever(() => store.completePurchase(details));
+    });
+
+    test('a purchase without an order ID is keyed by its purchase '
+        'token', () async {
+      final future = await startPurchase();
+      purchases.add([playPurchase(orderId: null)]);
+
+      await future;
+      verify(
+        () => iapRepo.submitPurchase(
+          platform: StorePlatform.googlePlay,
+          transactionId: 'receipt-data',
+          productId: monthlyId,
+          receiptData: 'receipt-data',
+        ),
+      ).called(1);
+    });
+
+    test('resumeInterruptedPurchases asks Play to redeliver owned purchases, '
+        'which are recorded and consumed', () async {
+      await service.resumeInterruptedPurchases();
+      verify(() => store.restorePurchases()).called(1);
+
+      final details = purchase(PurchaseStatus.restored, transactionId: 'GPA.9');
+      purchases.add([details]);
+      await untilCalled(
+        () => iapRepo.submitPurchase(
+          platform: StorePlatform.googlePlay,
+          transactionId: 'GPA.9',
+          productId: monthlyId,
+          receiptData: 'receipt-data',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(consumed, [details]);
+    });
+
+    test(
+      'plan titles use the Play product name without the app name',
+      () async {
+        when(() => subscriptionRepo.getSubscriptionPackages()).thenAnswer(
+          (_) async => const Result.success([
+            SubscriptionPackage(
+              id: 1,
+              nameEn: 'Monthly',
+              nameAr: 'شهري',
+              durationDays: 30,
+              priceUsd: 9.99,
+              features: [],
+            ),
+          ]),
+        );
+        when(() => store.queryProductDetails(any())).thenAnswer(
+          (_) async => ProductDetailsResponse(
+            productDetails: GooglePlayProductDetails.fromProductDetails(
+              const ProductDetailsWrapper(
+                productId: monthlyId,
+                productType: ProductType.inapp,
+                title: 'اشتراك شهري (DMV بالعربي)',
+                name: 'اشتراك شهري',
+                description: '',
+                oneTimePurchaseOfferDetails: OneTimePurchaseOfferDetailsWrapper(
+                  formattedPrice: r'$9.99',
+                  priceAmountMicros: 9990000,
+                  priceCurrencyCode: 'USD',
+                ),
+              ),
+            ),
+            notFoundIDs: const [],
+          ),
+        );
+
+        final result = (await service.getAvailablePlans()).valueOrNull!;
+        expect(result.single.storeTitle, 'اشتراك شهري');
+        expect(result.single.storePrice, r'$9.99');
+      },
+    );
   });
 
   group('getAvailablePlans', () {

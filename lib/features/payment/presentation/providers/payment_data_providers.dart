@@ -5,7 +5,6 @@ import '../../data/repositories/payment_repository_impl.dart';
 import '../../domain/repositories/payment_repository.dart';
 import '../../domain/usecases/get_subscription_history_usecase.dart';
 import '../../domain/usecases/get_subscription_status_usecase.dart';
-import '../../domain/usecases/initiate_subscription_usecase.dart';
 
 final paymentRemoteDataSourceProvider = Provider<PaymentRemoteDataSource>(
   (ref) => PaymentRemoteDataSource(ref.watch(dioProvider)),
@@ -14,10 +13,6 @@ final paymentRemoteDataSourceProvider = Provider<PaymentRemoteDataSource>(
 final paymentRepositoryProvider = Provider<PaymentRepository>(
   (ref) =>
       PaymentRepositoryImpl(remote: ref.watch(paymentRemoteDataSourceProvider)),
-);
-
-final initiateSubscriptionUsecaseProvider = Provider(
-  (ref) => InitiateSubscriptionUsecase(ref.watch(paymentRepositoryProvider)),
 );
 
 final getSubscriptionStatusUsecaseProvider = Provider(

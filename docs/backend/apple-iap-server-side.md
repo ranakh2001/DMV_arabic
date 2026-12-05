@@ -7,7 +7,11 @@ a stub for the Apple receipt-verification path.
 
 ## 1. What the client calls today
 
-### Android (Stripe) — unchanged
+### Android (Stripe) — **removed**
+
+> Superseded: Android now uses Google Play Billing (Google Play Payments
+> policy). See `google-play-billing-server-side.md`. The table below is
+> kept only to describe what old app builds still do.
 
 | Step | Method | Endpoint | Payload / notes |
 |---|---|---|---|
